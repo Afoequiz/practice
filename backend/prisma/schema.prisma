@@ -1,0 +1,685 @@
+// This is your Prisma schema file
+// Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// PLATFORM LEVEL - Gestión de Tenants
+// ============================================================================
+
+model Tenant {
+  id        String   @id @default(cuid())
+
+  // Información del negocio
+  businessName      String
+  legalName         String?
+  taxId             String   @unique
+  email             String   @unique
+  phone             String?
+
+  // Ubicación
+  country           String   @default("MX")
+  state             String?
+  city              String?
+  address           String?
+  postalCode        String?
+
+  // Branding
+  logo              String?
+  primaryColor      String   @default("#1E40AF")
+  secondaryColor    String   @default("#3B82F6")
+
+  // Configuración regional
+  currency          String   @default("MXN")
+  taxRate           Decimal  @default(16.00) @db.Decimal(5, 2)
+  timezone          String   @default("America/Mexico_City")
+  locale            String   @default("es-MX")
+
+  // Configuración de negocio
+  usesCFDI          Boolean  @default(false)
+
+  // Plan y límites
+  plan              TenantPlan @default(BASIC)
+  maxUsers          Int      @default(5)
+  maxBranches       Int      @default(1)
+  maxMonthlyOrders  Int      @default(100)
+
+  // Estado
+  status            TenantStatus @default(ACTIVE)
+
+  // Fechas
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  suspendedAt       DateTime?
+  deletedAt         DateTime?
+
+  // Relaciones
+  users             User[]
+  branches          Branch[]
+  customers         Customer[]
+  vehicles          Vehicle[]
+  services          Service[]
+  products          Product[]
+  suppliers         Supplier[]
+  workOrders        WorkOrder[]
+  appointments      Appointment[]
+  commissionRules   CommissionRule[]
+  commissionRecords CommissionRecord[]
+  payments          Payment[]
+  auditLogs         AuditLog[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+enum TenantPlan {
+  BASIC
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+  TRIAL
+  DELETED
+}
+
+// ============================================================================
+// USERS & AUTHENTICATION
+// ============================================================================
+
+model User {
+  id        String   @id @default(cuid())
+
+  email     String   @unique
+  password  String
+  firstName String
+  lastName  String
+  phone     String?
+  avatar    String?
+
+  globalRole GlobalRole?
+
+  tenantId  String?
+  tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  tenantRole TenantRole?
+
+  branchId  String?
+  branch    Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  defaultCommissionPercentage Decimal? @db.Decimal(5, 2)
+
+  isActive  Boolean  @default(true)
+  emailVerified Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  lastLoginAt DateTime?
+
+  refreshTokens    RefreshToken[]
+  workOrdersCreated WorkOrder[] @relation("CreatedByUser")
+  workOrdersAssigned WorkOrderLaborLine[]
+  commissionRules  CommissionRule[]
+  commissionRecords CommissionRecord[]
+  appointments     Appointment[]
+  auditLogs        AuditLog[]
+
+  @@index([tenantId, tenantRole])
+  @@index([email])
+}
+
+enum GlobalRole {
+  SUPER_ADMIN
+}
+
+enum TenantRole {
+  OWNER
+  ADMIN
+  BRANCH_MANAGER
+  SERVICE_ADVISOR
+  MECHANIC
+  CASHIER
+  VIEWER
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ============================================================================
+// BRANCHES
+// ============================================================================
+
+model Branch {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  name      String
+  phone     String?
+  email     String?
+
+  address   String?
+  city      String?
+  state     String?
+  postalCode String?
+
+  isActive  Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users         User[]
+  workOrders    WorkOrder[]
+  appointments  Appointment[]
+
+  @@index([tenantId])
+}
+
+// ============================================================================
+// CUSTOMERS & VEHICLES
+// ============================================================================
+
+model Customer {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  firstName String
+  lastName  String
+  email     String?
+  phone     String
+  phoneAlt  String?
+
+  taxId     String?
+  fiscalAddress String?
+
+  type      CustomerType @default(REGULAR)
+  tags      String[]
+
+  notes     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  vehicles      Vehicle[]
+  workOrders    WorkOrder[]
+  appointments  Appointment[]
+
+  @@index([tenantId])
+  @@index([tenantId, phone])
+  @@index([tenantId, email])
+}
+
+enum CustomerType {
+  REGULAR
+  VIP
+  CORPORATE
+}
+
+model Vehicle {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  make      String
+  model     String
+  year      Int
+  color     String?
+  licensePlate String?
+  vin       String?
+
+  engineType String?
+  transmission String?
+
+  currentMileage Int?
+
+  notes     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workOrders    WorkOrder[]
+  appointments  Appointment[]
+
+  @@index([tenantId])
+  @@index([customerId])
+  @@index([licensePlate])
+}
+
+// ============================================================================
+// SERVICES CATALOG
+// ============================================================================
+
+model Service {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  code      String
+  name      String
+  description String?
+  category  String?
+
+  pricingType ServicePricingType @default(FIXED)
+  priceFixed  Decimal? @db.Decimal(10, 2)
+  pricePerHour Decimal? @db.Decimal(10, 2)
+
+  estimatedHours Decimal? @db.Decimal(5, 2)
+
+  isActive  Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workOrderLines WorkOrderLaborLine[]
+  commissionRules CommissionRule[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+}
+
+enum ServicePricingType {
+  FIXED
+  HOURLY
+}
+
+// ============================================================================
+// INVENTORY
+// ============================================================================
+
+model Supplier {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  name      String
+  contactName String?
+  email     String?
+  phone     String?
+
+  address   String?
+  city      String?
+
+  notes     String?
+
+  isActive  Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products  Product[]
+
+  @@index([tenantId])
+}
+
+model Product {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  code      String
+  barcode   String?
+  supplierCode String?
+
+  name      String
+  description String?
+  category  String?
+
+  supplierId String?
+  supplier   Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+
+  cost      Decimal  @db.Decimal(10, 2)
+  price     Decimal  @db.Decimal(10, 2)
+
+  stock     Int      @default(0)
+  minStock  Int      @default(0)
+  unit      String   @default("PZA")
+
+  isActive  Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workOrderLines WorkOrderPartLine[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+  @@index([tenantId, stock])
+}
+
+// ============================================================================
+// WORK ORDERS
+// ============================================================================
+
+model WorkOrder {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  orderNumber String
+
+  branchId  String?
+  branch    Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  vehicleId  String
+  vehicle    Vehicle  @relation(fields: [vehicleId], references: [id])
+
+  mileageIn  Int?
+  mileageOut Int?
+
+  receivedAt DateTime @default(now())
+  estimatedDeliveryAt DateTime?
+  completedAt DateTime?
+  deliveredAt DateTime?
+
+  status    WorkOrderStatus @default(RECEIVED)
+
+  createdById String
+  createdBy   User   @relation("CreatedByUser", fields: [createdById], references: [id])
+
+  description String?
+  diagnosisNotes String?
+  internalNotes  String?
+  customerNotes  String?
+
+  attachments Json?
+
+  laborSubtotal    Decimal @default(0) @db.Decimal(10, 2)
+  partsSubtotal    Decimal @default(0) @db.Decimal(10, 2)
+  subtotal         Decimal @default(0) @db.Decimal(10, 2)
+  tax              Decimal @default(0) @db.Decimal(10, 2)
+  discount         Decimal @default(0) @db.Decimal(10, 2)
+  total            Decimal @default(0) @db.Decimal(10, 2)
+
+  amountPaid       Decimal @default(0) @db.Decimal(10, 2)
+  balance          Decimal @default(0) @db.Decimal(10, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  laborLines       WorkOrderLaborLine[]
+  partLines        WorkOrderPartLine[]
+  payments         Payment[]
+  commissionRecords CommissionRecord[]
+
+  @@unique([tenantId, orderNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, createdAt])
+  @@index([customerId])
+  @@index([vehicleId])
+}
+
+enum WorkOrderStatus {
+  RECEIVED
+  IN_DIAGNOSIS
+  AWAITING_AUTHORIZATION
+  AUTHORIZED
+  IN_PROGRESS
+  AWAITING_PARTS
+  COMPLETED
+  DELIVERED
+  CANCELLED
+}
+
+model WorkOrderLaborLine {
+  id        String   @id @default(cuid())
+
+  workOrderId String
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  serviceId   String
+  service     Service  @relation(fields: [serviceId], references: [id])
+
+  description String?
+
+  assignedToId String?
+  assignedTo   User?   @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  quantity    Decimal  @default(1) @db.Decimal(10, 2)
+  unitPrice   Decimal  @db.Decimal(10, 2)
+  subtotal    Decimal  @db.Decimal(10, 2)
+
+  actualHours Decimal? @db.Decimal(5, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  commissionRecords CommissionRecord[]
+
+  @@index([workOrderId])
+  @@index([serviceId])
+  @@index([assignedToId])
+}
+
+model WorkOrderPartLine {
+  id        String   @id @default(cuid())
+
+  workOrderId String
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id])
+
+  description String?
+
+  quantity    Decimal  @db.Decimal(10, 2)
+  unitPrice   Decimal  @db.Decimal(10, 2)
+  cost        Decimal  @db.Decimal(10, 2)
+  subtotal    Decimal  @db.Decimal(10, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([workOrderId])
+  @@index([productId])
+}
+
+// ============================================================================
+// APPOINTMENTS
+// ============================================================================
+
+model Appointment {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  branchId  String?
+  branch    Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  vehicleId  String?
+  vehicle    Vehicle? @relation(fields: [vehicleId], references: [id])
+
+  scheduledAt DateTime
+  duration    Int      @default(60)
+
+  serviceType String?
+
+  assignedToId String?
+  assignedTo   User?   @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  status    AppointmentStatus @default(PENDING)
+
+  notes     String?
+
+  workOrderId String?  @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, scheduledAt])
+  @@index([customerId])
+  @@index([assignedToId])
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+// ============================================================================
+// COMMISSION SYSTEM
+// ============================================================================
+
+model CommissionRule {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  role      TenantRole?
+
+  serviceId String?
+  service   Service? @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  percentage Decimal  @db.Decimal(5, 2)
+
+  validFrom  DateTime @default(now())
+  validTo    DateTime?
+
+  isActive   Boolean  @default(true)
+
+  priority   Int      @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, userId])
+  @@index([tenantId, role])
+  @@index([tenantId, serviceId])
+}
+
+model CommissionRecord {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  workOrderId String
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  workOrderLaborLineId String?
+  workOrderLaborLine   WorkOrderLaborLine? @relation(fields: [workOrderLaborLineId], references: [id], onDelete: Cascade)
+
+  laborAmount       Decimal  @db.Decimal(10, 2)
+  percentageApplied Decimal  @db.Decimal(5, 2)
+  commissionAmount  Decimal  @db.Decimal(10, 2)
+
+  status       CommissionStatus @default(PENDING)
+
+  generatedAt  DateTime @default(now())
+  approvedAt   DateTime?
+  approvedById String?
+  paidAt       DateTime?
+
+  notes        String?
+
+  @@index([tenantId, userId, status])
+  @@index([tenantId, userId, generatedAt])
+  @@index([workOrderId])
+}
+
+enum CommissionStatus {
+  PENDING
+  APPROVED
+  PAID
+  CANCELLED
+}
+
+// ============================================================================
+// PAYMENTS
+// ============================================================================
+
+model Payment {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  workOrderId String
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  amount    Decimal  @db.Decimal(10, 2)
+
+  method    PaymentMethod
+
+  reference String?
+
+  paidAt    DateTime @default(now())
+
+  notes     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, paidAt])
+  @@index([workOrderId])
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  TRANSFER
+  CHECK
+  OTHER
+}
+
+// ============================================================================
+// AUDIT LOG
+// ============================================================================
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  tenantId  String?
+  tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  action    String
+  resource  String
+  resourceId String
+
+  changes   Json?
+
+  ipAddress String?
+  userAgent String?
+
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([userId, createdAt])
+  @@index([resource, resourceId])
+}
